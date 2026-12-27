@@ -32,6 +32,8 @@ class MySQLiBase {
 	private $lowerTableFields    = true;
 
 	public function __construct($connectionParams) {
+		// PHP 8.1+ throws by default, this class and its callers work with the returned error state
+		mysqli_report(MYSQLI_REPORT_OFF);
 		if (!array_key_exists('port', $connectionParams)) {
 			$connectionParams['port'] = 3306;
 		}
@@ -55,16 +57,24 @@ class MySQLiBase {
 	}
 
 	public function begin() {
-		$this->connectIfNotConnected();
+		$status = $this->connectIfNotConnected();
+		if ($status !== true) {
+			throw new mysqli_sql_exception((string)$status->error, (int)$status->errorno);
+		}
 		$this->link->begin_transaction();
 	}
 
 	public function commit() {
+		if (!$this->link) {
+			throw new mysqli_sql_exception('commit without connection', 2006);
+		}
 		$this->link->commit();
 	}
 
 	public function rollback() {
-		$this->link->rollback();
+		if ($this->link) {
+			$this->link->rollback();
+		}
 	}
 
 	private function connectIfNotConnected() {
@@ -328,7 +338,7 @@ class MySQLiBase {
 			if (
 				$this->autoReconnect === true
 				&&
-				($this->checkMysqlHasGoneAway($this->link->error) || $this->link->connect_errno === 2002)
+				($this->checkMysqlHasGoneAway((string)$this->link->connect_error) || $this->link->connect_errno === 2002)
 			) {
 				while ($this->autoReconnectCount <= $this->autoReconnectMaxTry) {
 
@@ -356,6 +366,7 @@ class MySQLiBase {
 				$ResponseObj->state   = false;
 				$ResponseObj->errorno = $this->link->connect_errno;
 				$ResponseObj->error   = $this->link->connect_error;
+				$this->link           = null; // PHP 8 throws an Error on any access to a link that never connected
 
 				return $ResponseObj;
 
@@ -549,6 +560,7 @@ class MySQLiBase {
 	public function disconnect() {
 		if ($this->link) {
 			$this->link->close();
+			$this->link = null;
 		}
 	}
 
